@@ -13,7 +13,7 @@ import {
   readDatabase,
   validatePaymentMethod,
   writeDatabase,
-} from './server/store';
+} from './server/store.ts';
 import type {
   Customer,
   DepositStatus,
@@ -23,7 +23,7 @@ import type {
   RentalContract,
   ShopDatabase,
   ShopSettings,
-} from './src/types/rental';
+} from './src/types/rental.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

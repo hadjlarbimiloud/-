@@ -9,7 +9,7 @@ import type {
   RentalContract,
   ShopDatabase,
   ShopSettings,
-} from '../src/types/rental';
+} from '../src/types/rental.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
