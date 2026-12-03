@@ -1,197 +1,147 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Menu, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
-import { CashboxView } from './components/CashboxView';
-import { CustomerModal, EquipmentModal, MaintenanceModal } from './components/CatalogModals';
-import {
-  ExtendContractModal,
-  NewContractModal,
-  PaymentModal,
-  ReceiptModal,
-  ReturnContractModal,
-} from './components/ContractModals';
-import { ContractsView } from './components/ContractsView';
-import { CustomersView } from './components/CustomersView';
-import { EquipmentView } from './components/EquipmentView';
-import { MaintenanceView } from './components/MaintenanceView';
-import { OverviewView } from './components/OverviewView';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Building2, Loader2, Moon, RefreshCw, Sun } from 'lucide-react';
+import { AppointmentReceiptModal } from './components/AppointmentReceiptModal';
+import { AppointmentsTracker } from './components/AppointmentsTracker';
+import { DocumentsChecklistView } from './components/DocumentsChecklistView';
+import { FeesGuideView } from './components/FeesGuideView';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { SettingsView } from './components/SettingsView';
-import { Sidebar, type NavSection } from './components/Sidebar';
-import { rentalApi } from './services/api';
+import { RegistrationWizard } from './components/RegistrationWizard';
+import { RescheduleModal } from './components/RescheduleModal';
+import { visaApi } from './services/visaApi';
 import type {
-  Customer,
-  EquipmentItem,
-  MaintenanceRecord,
-  RentalContract,
-  ShopDatabase,
-  ShopSettings,
-} from './types/rental';
-import { calculateContractTotals, getTodayISO } from './utils/rentalMath';
+  CreateAppointmentPayload,
+  DaySlotAvailability,
+  UpdateAppointmentPayload,
+  VisaAppointment,
+  VisaCategoryId,
+  VisaCenterId,
+  VisaDatabase,
+} from './types/visa';
+import { VISA_CENTERS } from './utils/visaData';
 
-const SECTION_TITLES: Record<NavSection, string> = {
-  overview: 'لوحة العمليات اليومية',
-  contracts: 'عقود الكراء والإرجاع',
-  equipment: 'مخزون المعدات والأسعار',
-  customers: 'سجل الزبائن والمقاولين',
-  maintenance: 'سجل الصيانة والأعطال',
-  cashbox: 'الصندوق والمالية',
-  settings: 'إعدادات المحل والنسخ الاحتياطي',
-};
+type PortalTab = 'register' | 'track' | 'documents' | 'guide';
 
 export default function App() {
-  const [db, setDb] = useState<ShopDatabase | null>(null);
+  const [db, setDb] = useState<VisaDatabase | null>(null);
+  const [slots, setSlots] = useState<DaySlotAvailability[]>([]);
+  const [activeCenterId, setActiveCenterId] = useState<VisaCenterId>('bls-oran');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [activeSection, setActiveSection] = useState<NavSection>('overview');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<PortalTab>('register');
+  const [darkMode, setDarkMode] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
-  // Modals state
-  const [newContractContext, setNewContractContext] = useState<{
-    open: boolean;
-    equipmentId?: string;
-    customerId?: string;
-  }>({ open: false });
+  const [receiptAppointment, setReceiptAppointment] = useState<VisaAppointment | null>(null);
+  const [rescheduleAppointment, setRescheduleAppointment] = useState<VisaAppointment | null>(null);
 
-  const [returnContract, setReturnContract] = useState<RentalContract | null>(null);
-  const [paymentContract, setPaymentContract] = useState<RentalContract | null>(null);
-  const [extendContract, setExtendContract] = useState<RentalContract | null>(null);
-  const [receiptContract, setReceiptContract] = useState<RentalContract | null>(null);
+  const wizardRef = useRef<HTMLDivElement | null>(null);
 
-  const [equipmentModal, setEquipmentModal] = useState<{
-    open: boolean;
-    editing: EquipmentItem | null;
-  }>({ open: false, editing: null });
-
-  const [customerModal, setCustomerModal] = useState<{
-    open: boolean;
-    editing: Customer | null;
-  }>({ open: false, editing: null });
-
-  const [maintenanceModal, setMaintenanceModal] = useState<{
-    open: boolean;
-    equipmentId?: string;
-  }>({ open: false });
-
-  const fetchShopData = useCallback(async () => {
+  const fetchInitial = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await rentalApi.getShopData();
-      setDb(data);
+      const res = await visaApi.getInitialData(activeCenterId);
+      setDb(res.db);
+      setSlots(res.slots);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'تعذر تحميل بيانات المحل.');
+      setLoadError(err instanceof Error ? err.message : 'تعذر الاتصال بخادم المواعيد.');
     } finally {
       setLoading(false);
     }
+  }, [activeCenterId]);
+
+  useEffect(() => {
+    fetchInitial();
   }, []);
 
   useEffect(() => {
-    fetchShopData();
-  }, [fetchShopData]);
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
 
-  useEffect(() => {
-    const isDark = db?.settings.theme === 'dark';
-    document.documentElement.classList.toggle('dark', isDark);
-  }, [db?.settings.theme]);
+  const scrollToWizard = () => {
+    setActiveTab('register');
+    setTimeout(() => {
+      wizardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
-  const todayISO = getTodayISO();
+  const stats = useMemo(() => {
+    const totalAvailableSlots = slots.reduce((s, d) => s + d.totalAvailable, 0);
+    const activeRequests =
+      db?.appointments.filter((a) => a.status !== 'cancelled').length ?? 0;
+    const nextOpenDate =
+      slots.find((d) => d.totalAvailable > 0)?.date ?? '—';
+    return {
+      centersCount: VISA_CENTERS.length,
+      totalAvailableSlots,
+      activeRequests,
+      nextOpenDate,
+    };
+  }, [db, slots]);
 
-  const summaryCounts = useMemo(() => {
-    if (!db) return { active: 0, overdue: 0, openMaint: 0 };
-    const activeContracts = db.contracts.filter((c) => c.status !== 'completed');
-    const overdue = activeContracts.filter(
-      (c) => calculateContractTotals(c, todayISO).isOverdue,
-    ).length;
-    const openMaint = db.maintenance.filter((m) => m.status === 'open').length;
-    return { active: activeContracts.length, overdue, openMaint };
-  }, [db, todayISO]);
+  const handleSubmitAppointment = async (
+    payload: CreateAppointmentPayload,
+  ): Promise<VisaAppointment> => {
+    setActionError(null);
+    const res = await visaApi.createAppointment(payload);
+    setDb(res.db);
+    setSlots(res.slots);
+    return res.created;
+  };
 
-  const runDbAction = async (fn: () => Promise<ShopDatabase>) => {
+  const handleUpdateAppointment = async (
+    id: string,
+    payload: UpdateAppointmentPayload,
+  ) => {
+    setActionError(null);
+    const res = await visaApi.updateAppointment(id, payload);
+    setDb(res.db);
+    setSlots(res.slots);
+  };
+
+  const handleCancelAppointment = async (apt: VisaAppointment) => {
     setActionError(null);
     try {
-      const updated = await fn();
-      setDb(updated);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.');
-      throw err;
-    }
-  };
-
-  const handleToggleTheme = async () => {
-    if (!db) return;
-    const nextTheme = db.settings.theme === 'dark' ? 'light' : 'dark';
-    await runDbAction(() => rentalApi.updateSettings({ theme: nextTheme }));
-  };
-
-  const handleSaveEquipment = async (
-    payload: Omit<EquipmentItem, 'id' | 'createdAt' | 'maintenanceQty'>,
-    existingId?: string,
-  ) => {
-    await runDbAction(() =>
-      existingId
-        ? rentalApi.updateEquipment(existingId, payload)
-        : rentalApi.addEquipment(payload),
-    );
-  };
-
-  const handleSaveCustomer = async (
-    payload: Omit<Customer, 'id' | 'createdAt'>,
-    existingId?: string,
-  ) => {
-    if (existingId) {
-      await runDbAction(() => rentalApi.updateCustomer(existingId, payload));
-    } else {
-      setActionError(null);
-      const res = await rentalApi.addCustomer(payload);
+      const res = await visaApi.updateAppointment(apt.id, { status: 'cancelled' });
       setDb(res.db);
+      setSlots(res.slots);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر إلغاء الطلب.');
     }
   };
 
-  const handleQuickAddCustomer = async (
-    payload: Omit<Customer, 'id' | 'createdAt'>,
-  ): Promise<Customer> => {
-    const res = await rentalApi.addCustomer(payload);
-    setDb(res.db);
-    return res.createdCustomer;
+  const handleDeleteAppointment = async (id: string) => {
+    setActionError(null);
+    try {
+      const res = await visaApi.deleteAppointment(id);
+      setDb(res.db);
+      setSlots(res.slots);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حذف الطلب.');
+    }
   };
 
-  const handleSaveSettings = async (settings: Partial<ShopSettings>) => {
-    await runDbAction(() => rentalApi.updateSettings(settings));
-  };
-
-  const handleResolveMaintenance = async (
-    record: MaintenanceRecord,
-    finalCost?: number,
+  const handleToggleChecklist = async (
+    categoryId: VisaCategoryId,
+    items: string[],
   ) => {
-    await runDbAction(() => rentalApi.resolveMaintenance(record.id, finalCost));
+    setActionError(null);
+    try {
+      const res = await visaApi.saveChecklist(categoryId, items);
+      setDb(res.db);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حفظ القائمة.');
+    }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex">
-        <div className="hidden lg:block w-64 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <div className="h-7 w-28 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
-          <div className="space-y-2 pt-4">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-9 w-full bg-slate-100 dark:bg-slate-800/70 rounded-lg animate-pulse"
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex-1 p-6 space-y-6">
-          <div className="h-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg animate-pulse" />
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg animate-pulse"
-              />
-            ))}
-          </div>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="flex items-center gap-3 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <Loader2 className="w-5 h-5 animate-spin text-red-800 dark:text-red-400" />
+          <span>جاري تحميل بوابة مواعيد إسبانيا...</span>
         </div>
       </div>
     );
@@ -200,17 +150,15 @@ export default function App() {
   if (loadError || !db) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 text-center space-y-4">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
           <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-            تعذر الاتصال بقاعدة بيانات المحل
+            تعذر تحميل خدمة المواعيد
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {loadError || 'حدث خطأ غير متوقع أثناء تحميل البيانات.'}
-          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{loadError}</p>
           <button
             type="button"
-            onClick={fetchShopData}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+            onClick={fetchInitial}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>إعادة المحاولة</span>
@@ -221,251 +169,269 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
-      <Sidebar
-        activeSection={activeSection}
-        onSelectSection={setActiveSection}
-        shopName={db.settings.shopName}
-        activeContractsCount={summaryCounts.active}
-        overdueCount={summaryCounts.overdue}
-        openMaintenanceCount={summaryCounts.openMaint}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-      />
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Top Bar: 3 clean zones separated by gap-8 */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 no-print">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-element Brand Wordmark */}
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('register');
+            }}
+            className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+          >
+            مواعيد إسبانيا
+          </a>
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Workspace Header */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+          {/* Zone 2: 4 concise single-line nav links */}
+          <nav
+            aria-label="التنقل الرئيسي"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            {(
+              [
+                { id: 'register', label: 'تسجيل موعد' },
+                { id: 'track', label: 'تتبع الطلبات' },
+                { id: 'documents', label: 'الوثائق المطلوبة' },
+                { id: 'guide', label: 'الرسوم والإرشادات' },
+              ] as const
+            ).map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                    active
+                      ? 'border-red-800 text-slate-900 dark:text-white font-semibold'
+                      : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: 1 Primary Action */}
+          <div className="shrink-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="فتح القائمة"
-              className="lg:hidden p-2 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={scrollToWizard}
+              className="px-4 py-2 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
-                {db.settings.shopName}
-              </span>
-              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">
-                /
-              </span>
-              <h1 className="font-display font-bold text-slate-900 dark:text-white truncate">
-                {SECTION_TITLES[activeSection]}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              title={db.settings.theme === 'dark' ? 'الوضع النهاري' : 'الوضع الليلي'}
-              aria-label="تبديل المظهر"
-              className="p-2 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {db.settings.theme === 'dark' ? (
-                <Sun className="w-4 h-4" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNewContractContext({ open: true })}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>عقد كراء جديد</span>
+              حجز موعد جديد
             </button>
           </div>
-        </header>
+        </div>
 
-        {/* Main Content Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-5 no-print">
-          {actionError && (
-            <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
-              <span>{actionError}</span>
+        {/* Mobile compact nav row */}
+        <div className="md:hidden border-t border-slate-200 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto">
+          {(
+            [
+              { id: 'register', label: 'تسجيل موعد' },
+              { id: 'track', label: 'تتبع الطلبات' },
+              { id: 'documents', label: 'الوثائق' },
+              { id: 'guide', label: 'الرسوم' },
+            ] as const
+          ).map((item) => {
+            const active = activeTab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setActionError(null)}
-                className="font-semibold hover:underline whitespace-nowrap"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-red-800 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
               >
-                إغلاق
+                {item.label}
               </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-8 space-y-8 no-print">
+        {actionError && (
+          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="font-semibold hover:underline whitespace-nowrap shrink-0"
+            >
+              إغلاق
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'register' && (
+          <>
+            {/* Hero 2-column balanced split */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+              <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between gap-6">
+                <div className="space-y-4">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    التسجيل الإلكتروني للمواعيد القنصلية · وهران / الجزائر العاصمة / فيينا
+                  </p>
+                  <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white leading-tight">
+                    تسجيل طلب موعد تأشيرة إسبانيا بخطوات واضحة وموثقة
+                  </h1>
+                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+                    اختر مركز التقديم المعتمد ونوع التأشيرة (سياحة، زيارة عائلية، عمل، أو دراسة)، احجز التوقيت المتاح مباشرة من الجدول، واستخرج وصل التأكيد المرجعي لملفك.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={scrollToWizard}
+                    className="px-5 py-2.5 rounded-lg bg-red-800 hover:bg-red-900 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    ابدأ تسجيل الموعد الآن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('track')}
+                    className="px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    متابعة طلب مسجل ({stats.activeRequests})
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 min-h-[260px]">
+                {!heroImgFailed ? (
+                  <img
+                    src="/src/assets/images/hero_spain_consulate_1796306659532.jpg"
+                    alt="مبنى القنصلية الإسبانية وبوابة مواعيد التأشيرة"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="w-full h-full lg:h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center gap-2 bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900">
+                    <Building2 className="w-10 h-10 text-red-800 dark:text-red-400" />
+                    <span className="font-display font-bold text-base text-slate-800 dark:text-slate-100">
+                      مراكز تقديم طلبات تأشيرة إسبانيا
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Full-width 4-column summary strip directly below hero */}
+            <section className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-200 dark:divide-slate-800">
+              <div className="p-4 sm:p-5 space-y-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">المراكز المتوفرة</p>
+                <p className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-white">
+                  {stats.centersCount} مراكز
+                </p>
+              </div>
+              <div className="p-4 sm:p-5 space-y-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  المواعيد الشاغرة بالمركز المختار
+                </p>
+                <p className="font-mono tabular-nums text-xl font-bold text-emerald-700 dark:text-emerald-400">
+                  {stats.totalAvailableSlots} موعد
+                </p>
+              </div>
+              <div className="p-4 sm:p-5 space-y-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">أقرب تاريخ متاح</p>
+                <p className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-white">
+                  {stats.nextOpenDate}
+                </p>
+              </div>
+              <div className="p-4 sm:p-5 space-y-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">الطلبات المسجلة النشطة</p>
+                <p className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-white">
+                  {stats.activeRequests}
+                </p>
+              </div>
+            </section>
+
+            {/* Registration Wizard */}
+            <div ref={wizardRef} className="scroll-mt-20">
+              <RegistrationWizard
+                initialCenterId={activeCenterId}
+                initialSlots={slots}
+                onCenterChange={(cId) => setActiveCenterId(cId)}
+                onSubmitAppointment={handleSubmitAppointment}
+                onBookingSuccess={(created) => {
+                  setReceiptAppointment(created);
+                  setActiveTab('track');
+                }}
+              />
             </div>
-          )}
+          </>
+        )}
 
-          {activeSection === 'overview' && (
-            <OverviewView
-              db={db}
-              onOpenNewContract={(equipmentId) =>
-                setNewContractContext({ open: true, equipmentId })
-              }
-              onOpenReturnModal={setReturnContract}
-              onOpenExtendModal={setExtendContract}
-              onOpenReceiptModal={setReceiptContract}
-              onNavigate={setActiveSection}
-            />
-          )}
+        {activeTab === 'track' && (
+          <AppointmentsTracker
+            appointments={db.appointments}
+            onViewReceipt={(apt) => setReceiptAppointment(apt)}
+            onReschedule={(apt) => setRescheduleAppointment(apt)}
+            onCancel={handleCancelAppointment}
+            onDelete={handleDeleteAppointment}
+            onStartNewBooking={scrollToWizard}
+          />
+        )}
 
-          {activeSection === 'contracts' && (
-            <ContractsView
-              db={db}
-              onOpenNewContract={() => setNewContractContext({ open: true })}
-              onOpenReturnModal={setReturnContract}
-              onOpenPaymentModal={setPaymentContract}
-              onOpenExtendModal={setExtendContract}
-              onOpenReceiptModal={setReceiptContract}
-              onDeleteContract={(id) =>
-                runDbAction(() => rentalApi.deleteContract(id)).catch(() => {})
-              }
-            />
-          )}
+        {activeTab === 'documents' && (
+          <DocumentsChecklistView
+            savedChecklists={db.savedChecklists}
+            onToggleItem={handleToggleChecklist}
+            onGoToBooking={scrollToWizard}
+          />
+        )}
 
-          {activeSection === 'equipment' && (
-            <EquipmentView
-              db={db}
-              onAddEquipment={() => setEquipmentModal({ open: true, editing: null })}
-              onEditEquipment={(item) => setEquipmentModal({ open: true, editing: item })}
-              onDeleteEquipment={(id) =>
-                runDbAction(() => rentalApi.deleteEquipment(id)).catch(() => {})
-              }
-              onSendToMaintenance={(item) =>
-                setMaintenanceModal({ open: true, equipmentId: item.id })
-              }
-              onQuickRent={(equipmentId) =>
-                setNewContractContext({ open: true, equipmentId })
-              }
-            />
-          )}
+        {activeTab === 'guide' && (
+          <FeesGuideView onGoToBooking={scrollToWizard} />
+        )}
+      </main>
 
-          {activeSection === 'customers' && (
-            <CustomersView
-              db={db}
-              onAddCustomer={() => setCustomerModal({ open: true, editing: null })}
-              onEditCustomer={(cust) => setCustomerModal({ open: true, editing: cust })}
-              onDeleteCustomer={(id) =>
-                runDbAction(() => rentalApi.deleteCustomer(id)).catch(() => {})
-              }
-              onNewContractForCustomer={(customerId) =>
-                setNewContractContext({ open: true, customerId })
-              }
-              onOpenPaymentModal={setPaymentContract}
-              onOpenReceiptModal={setReceiptContract}
-            />
-          )}
+      {/* Quiet Footer */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 no-print">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-3">
+            <span className="font-display font-bold text-slate-800 dark:text-slate-200">
+              مواعيد إسبانيا
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>بوابة تنظيم وتسجيل طلبات مواعيد تأشيرة إسبانيا</span>
+          </div>
 
-          {activeSection === 'maintenance' && (
-            <MaintenanceView
-              db={db}
-              onAddMaintenance={() => setMaintenanceModal({ open: true })}
-              onResolveMaintenance={handleResolveMaintenance}
-            />
-          )}
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span>{darkMode ? 'الوضع النهاري' : 'الوضع الليلي'}</span>
+            </button>
+          </div>
+        </div>
+      </footer>
 
-          {activeSection === 'cashbox' && (
-            <CashboxView
-              db={db}
-              onOpenPaymentModal={setPaymentContract}
-              onOpenReceiptModal={setReceiptContract}
-            />
-          )}
-
-          {activeSection === 'settings' && (
-            <SettingsView
-              db={db}
-              onSaveSettings={handleSaveSettings}
-              onImportBackup={(data) => runDbAction(() => rentalApi.importBackup(data))}
-              onResetDatabase={(mode) => runDbAction(() => rentalApi.resetDatabase(mode))}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* Modals */}
-      {newContractContext.open && (
-        <NewContractModal
-          db={db}
-          initialEquipmentId={newContractContext.equipmentId}
-          initialCustomerId={newContractContext.customerId}
-          onClose={() => setNewContractContext({ open: false })}
-          onQuickAddCustomer={handleQuickAddCustomer}
-          onCreateContract={async (payload) => {
-            setActionError(null);
-            const res = await rentalApi.createContract(payload);
-            setDb(res.db);
-          }}
+      {receiptAppointment && (
+        <AppointmentReceiptModal
+          appointment={receiptAppointment}
+          onClose={() => setReceiptAppointment(null)}
         />
       )}
 
-      {returnContract && (
-        <ReturnContractModal
-          contract={returnContract}
-          currency={db.settings.currency}
-          onClose={() => setReturnContract(null)}
-          onSubmitReturn={(contractId, payload) =>
-            runDbAction(() => rentalApi.returnContractItems(contractId, payload))
-          }
-        />
-      )}
-
-      {paymentContract && (
-        <PaymentModal
-          contract={paymentContract}
-          currency={db.settings.currency}
-          onClose={() => setPaymentContract(null)}
-          onSubmitPayment={(contractId, payload) =>
-            runDbAction(() => rentalApi.addPayment(contractId, payload))
-          }
-        />
-      )}
-
-      {extendContract && (
-        <ExtendContractModal
-          contract={extendContract}
-          onClose={() => setExtendContract(null)}
-          onExtend={(contractId, payload) =>
-            runDbAction(() => rentalApi.extendContract(contractId, payload))
-          }
-        />
-      )}
-
-      {receiptContract && (
-        <ReceiptModal
-          contract={receiptContract}
-          db={db}
-          onClose={() => setReceiptContract(null)}
-        />
-      )}
-
-      {equipmentModal.open && (
-        <EquipmentModal
-          editingItem={equipmentModal.editing}
-          currency={db.settings.currency}
-          onClose={() => setEquipmentModal({ open: false, editing: null })}
-          onSave={handleSaveEquipment}
-        />
-      )}
-
-      {customerModal.open && (
-        <CustomerModal
-          editingCustomer={customerModal.editing}
-          onClose={() => setCustomerModal({ open: false, editing: null })}
-          onSave={handleSaveCustomer}
-        />
-      )}
-
-      {maintenanceModal.open && (
-        <MaintenanceModal
-          db={db}
-          preselectedEquipmentId={maintenanceModal.equipmentId}
-          onClose={() => setMaintenanceModal({ open: false })}
-          onSave={(payload) => runDbAction(() => rentalApi.addMaintenance(payload))}
+      {rescheduleAppointment && (
+        <RescheduleModal
+          appointment={rescheduleAppointment}
+          onClose={() => setRescheduleAppointment(null)}
+          onSave={handleUpdateAppointment}
         />
       )}
 

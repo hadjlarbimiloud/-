@@ -43,7 +43,7 @@ export const PWAInstallButton: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-4">
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                تثبيت ورشتي كتطبيق مستقل
+                تثبيت مواعيد إسبانيا كتطبيق مستقل
               </h3>
               <button
                 type="button"
@@ -56,8 +56,8 @@ export const PWAInstallButton: React.FC = () => {
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              يمكنك تثبيت تطبيق ورشتي على هاتفك أو حاسوب المحل للوصول السريع إلى
-              عقود الكراء والمخزون كبرنامج مستقل:
+              يمكنك تثبيت تطبيق مواعيد إسبانيا على هاتفك أو حاسوبك للوصول السريع إلى
+              تسجيل المواعيد وتتبع حالة ملفك:
             </p>
 
             {isIOS ? (

@@ -1,0 +1,150 @@
+{
+  "appointments": [
+    {
+      "id": "apt-1001",
+      "referenceNumber": "ESP-ORN-2026-4108",
+      "centerId": "bls-oran",
+      "visaType": "tourism",
+      "applicationMode": "individual",
+      "applicantsCount": 1,
+      "primaryApplicant": {
+        "fullNameLatin": "MANSOURI KARIM",
+        "fullNameArabic": "كريم منصوري",
+        "passportNumber": "240881923",
+        "passportIssueDate": "2024-03-12",
+        "passportExpiryDate": "2034-03-11",
+        "dateOfBirth": "1991-07-19",
+        "nationality": "الجزائر",
+        "email": "k.mansouri@example.com",
+        "phone": "0661 48 92 10"
+      },
+      "companions": [],
+      "travelInfo": {
+        "departureDate": "2027-01-10",
+        "returnDate": "2027-01-20",
+        "destinationCity": "برشلونة (Barcelona)",
+        "accommodationType": "حجز فندقي"
+      },
+      "bookingMode": "scheduled",
+      "appointmentDate": "2026-12-07",
+      "appointmentTime": "09:15",
+      "fees": {
+        "consularEur": 90,
+        "serviceEur": 18,
+        "totalEur": 108,
+        "totalDzdApprox": 15984
+      },
+      "status": "confirmed",
+      "checklistCompleted": [
+        "doc-form",
+        "doc-passport",
+        "doc-photos",
+        "doc-insurance"
+      ],
+      "notes": "يرجى الحضور قبل الموعد بـ 15 دقيقة مع النسخ الأصلية.",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01"
+    },
+    {
+      "id": "apt-1002",
+      "referenceNumber": "ESP-ALG-2026-4115",
+      "centerId": "bls-algiers",
+      "visaType": "family",
+      "applicationMode": "family",
+      "applicantsCount": 2,
+      "primaryApplicant": {
+        "fullNameLatin": "BOUKHALFA NADIA",
+        "fullNameArabic": "نادية بوخالفة",
+        "passportNumber": "231049821",
+        "passportIssueDate": "2023-06-05",
+        "passportExpiryDate": "2033-06-04",
+        "dateOfBirth": "1986-11-02",
+        "nationality": "الجزائر",
+        "email": "nadia.b@example.com",
+        "phone": "0552 30 71 44"
+      },
+      "companions": [
+        {
+          "fullNameLatin": "BOUKHALFA YANIS",
+          "passportNumber": "240119402",
+          "dateOfBirth": "2016-04-21",
+          "relationship": "ابن / ابنة"
+        }
+      ],
+      "travelInfo": {
+        "departureDate": "2027-01-17",
+        "returnDate": "2027-02-03",
+        "destinationCity": "أليكانتي (Alicante)",
+        "accommodationType": "دعوة عائلية رسمية"
+      },
+      "bookingMode": "scheduled",
+      "appointmentDate": "2026-12-09",
+      "appointmentTime": "10:00",
+      "fees": {
+        "consularEur": 180,
+        "serviceEur": 36,
+        "totalEur": 216,
+        "totalDzdApprox": 31968
+      },
+      "status": "pending_review",
+      "checklistCompleted": [
+        "doc-form",
+        "doc-passport",
+        "doc-invitation"
+      ],
+      "notes": "ملف عائلي مع رسالة دعوة مصدقة من أليكانتي.",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02"
+    },
+    {
+      "id": "apt-1003",
+      "referenceNumber": "ESP-VIE-2026-4122",
+      "centerId": "consulate-vienna",
+      "visaType": "business",
+      "applicationMode": "individual",
+      "applicantsCount": 1,
+      "primaryApplicant": {
+        "fullNameLatin": "HADJALI AMINE",
+        "fullNameArabic": "أمين حاج علي",
+        "passportNumber": "220987441",
+        "passportIssueDate": "2022-09-18",
+        "passportExpiryDate": "2032-09-17",
+        "dateOfBirth": "1989-02-14",
+        "nationality": "الجزائر",
+        "email": "a.hadjali@example.com",
+        "phone": "+43 660 412 8890"
+      },
+      "companions": [],
+      "travelInfo": {
+        "departureDate": "2027-01-02",
+        "returnDate": "2027-01-08",
+        "destinationCity": "مدريد (Madrid)",
+        "accommodationType": "حجز فندقي"
+      },
+      "bookingMode": "scheduled",
+      "appointmentDate": "2026-12-08",
+      "appointmentTime": "11:00",
+      "fees": {
+        "consularEur": 90,
+        "serviceEur": 18,
+        "totalEur": 108,
+        "totalDzdApprox": 15984
+      },
+      "status": "confirmed",
+      "checklistCompleted": [
+        "doc-form",
+        "doc-passport",
+        "doc-company-invite"
+      ],
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03"
+    }
+  ],
+  "savedChecklists": {
+    "tourism": [],
+    "family": [],
+    "business": [],
+    "study": [],
+    "residence": []
+  }
+}

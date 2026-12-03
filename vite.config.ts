@@ -16,10 +16,10 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'ورشتي — نظام إدارة كراء معدات البناء',
-          short_name: 'ورشتي',
+          name: 'مواعيد إسبانيا — بوابة تسجيل طلبات تأشيرة شنغن',
+          short_name: 'مواعيد إسبانيا',
           description:
-            'نظام متكامل لإدارة محل كراء معدات البناء، العقود، المخزون، الزبائن، والصيانة.',
+            'بوابة تسجيل ومتابعة مواعيد فيزا إسبانيا، اختيار المركز ونوع التأشيرة، حجز المواعيد المتاحة، وطباعة وصل التأكيد.',
           theme_color: '#F8FAFC',
           background_color: '#F8FAFC',
           display: 'standalone',

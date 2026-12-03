@@ -5,25 +5,24 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  computeRentedQty,
-  createEmptyDatabase,
-  createSeedDatabase,
-  generateId,
-  nextContractNumber,
-  readDatabase,
-  validatePaymentMethod,
-  writeDatabase,
+  computeCenterSlots,
+  generateReferenceNumber,
+  readVisaDatabase,
+  writeVisaDatabase,
 } from './server/store.ts';
 import type {
-  Customer,
-  DepositStatus,
-  EquipmentItem,
-  MaintenanceRecord,
-  PaymentMethod,
-  RentalContract,
-  ShopDatabase,
-  ShopSettings,
-} from './src/types/rental.ts';
+  CreateAppointmentPayload,
+  UpdateAppointmentPayload,
+  VisaAppointment,
+  VisaCategoryId,
+  VisaCenterId,
+} from './src/types/visa.ts';
+import {
+  calculateFees,
+  getTodayISO,
+  VISA_CATEGORIES,
+  VISA_CENTERS,
+} from './src/utils/visaData.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,559 +30,256 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '2mb' }));
 
-// Fetch full shop database
-app.get('/api/shop-data', (_req, res) => {
+function isValidCenter(id: unknown): id is VisaCenterId {
+  return VISA_CENTERS.some((c) => c.id === id);
+}
+
+function isValidCategory(id: unknown): id is VisaCategoryId {
+  return VISA_CATEGORIES.some((c) => c.id === id);
+}
+
+// Get full database + slot availability for a center
+app.get('/api/visa-data', (req, res) => {
   try {
-    const db = readDatabase();
-    res.json(db);
+    const db = readVisaDatabase();
+    const centerParam = req.query.centerId;
+    const centerId: VisaCenterId = isValidCenter(centerParam) ? centerParam : 'bls-oran';
+    const slots = computeCenterSlots(db, centerId);
+    res.json({ db, slots });
   } catch (err) {
-    console.error('Failed to read shop database:', err);
-    res.status(500).json({ error: 'تعذر قراءة بيانات المحل.' });
+    console.error('Failed to read visa database:', err);
+    res.status(500).json({ error: 'تعذر تحميل بيانات مواعيد التأشيرة.' });
   }
 });
 
-// Update shop settings
-app.put('/api/settings', (req, res) => {
+// Get available slots for a specific center
+app.get('/api/slots', (req, res) => {
   try {
-    const db = readDatabase();
-    const incoming = req.body as Partial<ShopSettings>;
-    db.settings = {
-      ...db.settings,
-      shopName: typeof incoming.shopName === 'string' && incoming.shopName.trim() ? incoming.shopName.trim() : db.settings.shopName,
-      ownerName: typeof incoming.ownerName === 'string' ? incoming.ownerName.trim() : db.settings.ownerName,
-      phone: typeof incoming.phone === 'string' ? incoming.phone.trim() : db.settings.phone,
-      address: typeof incoming.address === 'string' ? incoming.address.trim() : db.settings.address,
-      currency: typeof incoming.currency === 'string' && incoming.currency.trim() ? incoming.currency.trim() : db.settings.currency,
-      termsText: typeof incoming.termsText === 'string' ? incoming.termsText.trim() : db.settings.termsText,
-      theme: incoming.theme === 'dark' ? 'dark' : 'light',
-    };
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تحديث إعدادات المحل.' });
-  }
-});
-
-// Equipment CRUD
-app.post('/api/equipment', (req, res) => {
-  try {
-    const db = readDatabase();
-    const body = req.body as Partial<EquipmentItem>;
-    if (!body.name?.trim()) {
-      res.status(400).json({ error: 'يرجى إدخال اسم المعدة.' });
-      return;
-    }
-    const newItem: EquipmentItem = {
-      id: generateId('eq'),
-      code: body.code?.trim() || `EQ-${100 + db.equipment.length + 1}`,
-      name: body.name.trim(),
-      category: body.category || 'الخرسانة والخلط',
-      totalQty: Math.max(1, Number(body.totalQty) || 1),
-      maintenanceQty: Math.max(0, Number(body.maintenanceQty) || 0),
-      dailyRate: Math.max(0, Number(body.dailyRate) || 0),
-      weeklyRate: Math.max(0, Number(body.weeklyRate) || 0),
-      depositPerUnit: Math.max(0, Number(body.depositPerUnit) || 0),
-      imageUrl: body.imageUrl || undefined,
-      notes: body.notes?.trim() || undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-    db.equipment.unshift(newItem);
-    writeDatabase(db);
-    res.status(201).json(db);
+    const db = readVisaDatabase();
+    const centerParam = req.query.centerId;
+    const centerId: VisaCenterId = isValidCenter(centerParam) ? centerParam : 'bls-oran';
+    const slots = computeCenterSlots(db, centerId);
+    res.json({ centerId, slots });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'تعذر إضافة المعدة.' });
+    res.status(500).json({ error: 'تعذر تحميل جدول المواعيد المتاحة.' });
   }
 });
 
-app.put('/api/equipment/:id', (req, res) => {
+// Create new appointment request
+app.post('/api/appointments', (req, res) => {
   try {
-    const db = readDatabase();
-    const idx = db.equipment.findIndex((e) => e.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'المعدة غير موجودة.' });
+    const db = readVisaDatabase();
+    const body = req.body as Partial<CreateAppointmentPayload>;
+
+    if (!isValidCenter(body.centerId)) {
+      res.status(400).json({ error: 'يرجى اختيار مركز قنصلي أو مركز BLS صالح.' });
       return;
     }
-    const current = db.equipment[idx];
-    const body = req.body as Partial<EquipmentItem>;
-    const rented = computeRentedQty(db, current.id);
-    const nextTotalQty = Math.max(1, Number(body.totalQty ?? current.totalQty));
-    if (nextTotalQty < rented + current.maintenanceQty) {
+    if (!isValidCategory(body.visaType)) {
+      res.status(400).json({ error: 'يرجى اختيار نوع التأشيرة المطلوب.' });
+      return;
+    }
+    const primary = body.primaryApplicant;
+    if (
+      !primary ||
+      !primary.fullNameLatin?.trim() ||
+      !primary.passportNumber?.trim() ||
+      !primary.phone?.trim() ||
+      !primary.email?.trim()
+    ) {
       res.status(400).json({
-        error: `لا يمكن تقليص الكمية الإجمالية لأقل من الكمية المؤجرة وقيد الصيانة (${rented + current.maintenanceQty}).`,
+        error: 'يرجى استكمال الاسم باللاتينية، رقم جواز السفر، البريد الإلكتروني، ورقم الهاتف.',
       });
       return;
     }
 
-    db.equipment[idx] = {
-      ...current,
-      code: body.code?.trim() || current.code,
-      name: body.name?.trim() || current.name,
-      category: body.category || current.category,
-      totalQty: nextTotalQty,
-      dailyRate: Math.max(0, Number(body.dailyRate ?? current.dailyRate)),
-      weeklyRate: Math.max(0, Number(body.weeklyRate ?? current.weeklyRate)),
-      depositPerUnit: Math.max(0, Number(body.depositPerUnit ?? current.depositPerUnit)),
-      imageUrl: body.imageUrl !== undefined ? body.imageUrl : current.imageUrl,
-      notes: body.notes !== undefined ? body.notes?.trim() : current.notes,
-    };
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تعديل المعدة.' });
-  }
-});
+    const bookingMode = body.bookingMode === 'waitlist' ? 'waitlist' : 'scheduled';
+    const applicantsCount = Math.max(
+      1,
+      Math.min(6, body.applicationMode === 'family' ? Number(body.applicantsCount) || 2 : 1),
+    );
 
-app.delete('/api/equipment/:id', (req, res) => {
-  try {
-    const db = readDatabase();
-    const rented = computeRentedQty(db, req.params.id);
-    if (rented > 0) {
-      res.status(400).json({ error: 'لا يمكن حذف معدة توجد منها وحدات مؤجرة حالياً.' });
-      return;
-    }
-    db.equipment = db.equipment.filter((e) => e.id !== req.params.id);
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر حذف المعدة.' });
-  }
-});
-
-// Customers CRUD
-app.post('/api/customers', (req, res) => {
-  try {
-    const db = readDatabase();
-    const body = req.body as Partial<Customer>;
-    if (!body.name?.trim() || !body.phone?.trim()) {
-      res.status(400).json({ error: 'يرجى إدخال اسم الزبون ورقم الهاتف.' });
-      return;
-    }
-    const newCustomer: Customer = {
-      id: generateId('cust'),
-      name: body.name.trim(),
-      company: body.company?.trim() || undefined,
-      phone: body.phone.trim(),
-      nationalId: body.nationalId?.trim() || undefined,
-      address: body.address?.trim() || undefined,
-      type: body.type === 'contractor' ? 'contractor' : 'individual',
-      notes: body.notes?.trim() || undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-    db.customers.unshift(newCustomer);
-    writeDatabase(db);
-    res.status(201).json({ db, createdCustomer: newCustomer });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر إضافة الزبون.' });
-  }
-});
-
-app.put('/api/customers/:id', (req, res) => {
-  try {
-    const db = readDatabase();
-    const idx = db.customers.findIndex((c) => c.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'الزبون غير موجود.' });
-      return;
-    }
-    const current = db.customers[idx];
-    const body = req.body as Partial<Customer>;
-    db.customers[idx] = {
-      ...current,
-      name: body.name?.trim() || current.name,
-      company: body.company !== undefined ? body.company?.trim() || undefined : current.company,
-      phone: body.phone?.trim() || current.phone,
-      nationalId: body.nationalId !== undefined ? body.nationalId?.trim() || undefined : current.nationalId,
-      address: body.address !== undefined ? body.address?.trim() || undefined : current.address,
-      type: body.type === 'contractor' || body.type === 'individual' ? body.type : current.type,
-      notes: body.notes !== undefined ? body.notes?.trim() || undefined : current.notes,
-    };
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تحديث بيانات الزبون.' });
-  }
-});
-
-app.delete('/api/customers/:id', (req, res) => {
-  try {
-    const db = readDatabase();
-    const hasContracts = db.contracts.some((c) => c.customerId === req.params.id);
-    if (hasContracts) {
-      res.status(400).json({ error: 'لا يمكن حذف زبون مرتبط بعقود كراء مسجلة.' });
-      return;
-    }
-    db.customers = db.customers.filter((c) => c.id !== req.params.id);
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر حذف الزبون.' });
-  }
-});
-
-// Contracts
-app.post('/api/contracts', (req, res) => {
-  try {
-    const db = readDatabase();
-    const body = req.body as {
-      customerId: string;
-      siteAddress?: string;
-      startDate: string;
-      expectedReturnDate: string;
-      items: Array<{ equipmentId: string; quantity: number; dailyRate: number }>;
-      deliveryFee?: number;
-      discount?: number;
-      depositAmount?: number;
-      depositDocument?: string;
-      initialPayment?: number;
-      paymentMethod?: PaymentMethod;
-      notes?: string;
-    };
-
-    const customer = db.customers.find((c) => c.id === body.customerId);
-    if (!customer) {
-      res.status(400).json({ error: 'يرجى اختيار زبون صحيح.' });
-      return;
-    }
-    if (!Array.isArray(body.items) || body.items.length === 0) {
-      res.status(400).json({ error: 'يرجى اختيار معدة واحدة على الأقل.' });
-      return;
-    }
-
-    const lineItems = [];
-    for (const reqItem of body.items) {
-      const equip = db.equipment.find((e) => e.id === reqItem.equipmentId);
-      if (!equip) {
-        res.status(400).json({ error: 'إحدى المعدات المختارة غير موجودة.' });
+    if (bookingMode === 'scheduled') {
+      if (!body.appointmentDate || !body.appointmentTime) {
+        res.status(400).json({ error: 'يرجى اختيار تاريخ وتوقيت الموعد.' });
         return;
       }
-      const qty = Math.max(1, Math.floor(Number(reqItem.quantity) || 0));
-      const rented = computeRentedQty(db, equip.id);
-      const available = Math.max(0, equip.totalQty - rented - equip.maintenanceQty);
-      if (qty > available) {
-        res.status(400).json({
-          error: `الكمية المتاحة من "${equip.name}" هي ${available} فقط.`,
+      const slots = computeCenterSlots(db, body.centerId);
+      const day = slots.find((d) => d.date === body.appointmentDate);
+      const slot = day?.slots.find((s) => s.time === body.appointmentTime);
+      if (!slot || slot.available < applicantsCount) {
+        res.status(409).json({
+          error: 'عذراً، هذا التوقيت لم يعد يتسع لعدد المتقدمين المطلوب. يرجى اختيار توقيت آخر أو التسجيل في قائمة الانتظار.',
         });
         return;
       }
-      lineItems.push({
-        equipmentId: equip.id,
-        equipmentName: equip.name,
-        quantity: qty,
-        returnedQty: 0,
-        dailyRate: Math.max(0, Number(reqItem.dailyRate) || equip.dailyRate),
-        depositPerUnit: equip.depositPerUnit,
-      });
     }
 
-    const initialPayment = Math.max(0, Number(body.initialPayment) || 0);
-    const contract: RentalContract = {
-      id: generateId('ctr'),
-      contractNumber: nextContractNumber(db),
-      customerId: customer.id,
-      customerName: customer.name,
-      customerPhone: customer.phone,
-      siteAddress: body.siteAddress?.trim() || customer.address || 'ورشة الزبون',
-      startDate: body.startDate,
-      expectedReturnDate: body.expectedReturnDate,
-      items: lineItems,
-      deliveryFee: Math.max(0, Number(body.deliveryFee) || 0),
-      discount: Math.max(0, Number(body.discount) || 0),
-      damageFee: 0,
-      depositAmount: Math.max(0, Number(body.depositAmount) || 0),
-      depositDocument: body.depositDocument?.trim() || 'كفالة نقدية فقط',
-      depositStatus: 'held',
-      payments:
-        initialPayment > 0
-          ? [
-              {
-                id: generateId('pay'),
-                amount: initialPayment,
-                method: validatePaymentMethod(body.paymentMethod),
-                date: body.startDate,
-                note: 'دفعة أولى عند توقيع العقد',
-              },
-            ]
-          : [],
-      status: 'active',
+    const today = getTodayISO();
+    const newAppointment: VisaAppointment = {
+      id: `apt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      referenceNumber: generateReferenceNumber(body.centerId, db),
+      centerId: body.centerId,
+      visaType: body.visaType,
+      applicationMode: body.applicationMode === 'family' ? 'family' : 'individual',
+      applicantsCount,
+      primaryApplicant: {
+        fullNameLatin: primary.fullNameLatin.trim().toUpperCase(),
+        fullNameArabic: primary.fullNameArabic?.trim() || primary.fullNameLatin.trim(),
+        passportNumber: primary.passportNumber.trim().toUpperCase(),
+        passportIssueDate: primary.passportIssueDate || '',
+        passportExpiryDate: primary.passportExpiryDate || '',
+        dateOfBirth: primary.dateOfBirth || '',
+        nationality: primary.nationality?.trim() || 'الجزائر',
+        email: primary.email.trim(),
+        phone: primary.phone.trim(),
+      },
+      companions: Array.isArray(body.companions)
+        ? body.companions
+            .filter((c) => c.fullNameLatin?.trim() && c.passportNumber?.trim())
+            .map((c) => ({
+              fullNameLatin: c.fullNameLatin.trim().toUpperCase(),
+              passportNumber: c.passportNumber.trim().toUpperCase(),
+              dateOfBirth: c.dateOfBirth || '',
+              relationship: c.relationship || 'مرافق عائلي',
+            }))
+        : [],
+      travelInfo: {
+        departureDate: body.travelInfo?.departureDate || '',
+        returnDate: body.travelInfo?.returnDate || '',
+        destinationCity: body.travelInfo?.destinationCity || 'مدريد (Madrid)',
+        accommodationType: body.travelInfo?.accommodationType || 'حجز فندقي',
+      },
+      bookingMode,
+      appointmentDate: body.appointmentDate || today,
+      appointmentTime: bookingMode === 'waitlist' ? 'قائمة انتظار' : body.appointmentTime || '09:15',
+      fees: calculateFees(body.visaType, applicantsCount),
+      status: bookingMode === 'waitlist' ? 'waitlist' : 'confirmed',
+      checklistCompleted: Array.isArray(body.checklistCompleted) ? body.checklistCompleted : [],
       notes: body.notes?.trim() || undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: today,
+      updatedAt: today,
     };
 
-    db.contracts.unshift(contract);
-    writeDatabase(db);
-    res.status(201).json({ db, createdContract: contract });
+    db.appointments.unshift(newAppointment);
+    writeVisaDatabase(db);
+    const slots = computeCenterSlots(db, body.centerId);
+    res.status(201).json({ db, created: newAppointment, slots });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'تعذر إنشاء عقد الكراء.' });
+    res.status(500).json({ error: 'تعذر تسجيل طلب الموعد.' });
   }
 });
 
-app.post('/api/contracts/:id/payment', (req, res) => {
+// Update / reschedule / cancel appointment
+app.put('/api/appointments/:id', (req, res) => {
   try {
-    const db = readDatabase();
-    const contract = db.contracts.find((c) => c.id === req.params.id);
-    if (!contract) {
-      res.status(404).json({ error: 'العقد غير موجود.' });
-      return;
-    }
-    const amount = Number(req.body?.amount) || 0;
-    if (amount <= 0) {
-      res.status(400).json({ error: 'يرجى إدخال مبلغ دفع صحيح أكبر من الصفر.' });
-      return;
-    }
-    contract.payments.push({
-      id: generateId('pay'),
-      amount,
-      method: validatePaymentMethod(req.body?.method),
-      date: req.body?.date || new Date().toISOString().slice(0, 10),
-      note: typeof req.body?.note === 'string' && req.body.note.trim() ? req.body.note.trim() : 'دفعة مالية',
-    });
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تسجيل الدفعة.' });
-  }
-});
-
-app.post('/api/contracts/:id/extend', (req, res) => {
-  try {
-    const db = readDatabase();
-    const contract = db.contracts.find((c) => c.id === req.params.id);
-    if (!contract) {
-      res.status(404).json({ error: 'العقد غير موجود.' });
-      return;
-    }
-    const newDate = String(req.body?.expectedReturnDate || '');
-    if (!newDate || newDate < contract.startDate) {
-      res.status(400).json({ error: 'تاريخ الإرجاع الجديد غير صالح.' });
-      return;
-    }
-    contract.expectedReturnDate = newDate;
-    if (typeof req.body?.note === 'string' && req.body.note.trim()) {
-      contract.notes = contract.notes
-        ? `${contract.notes} | تمديد: ${req.body.note.trim()}`
-        : `تمديد: ${req.body.note.trim()}`;
-    }
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تمديد العقد.' });
-  }
-});
-
-app.post('/api/contracts/:id/return', (req, res) => {
-  try {
-    const db = readDatabase();
-    const contract = db.contracts.find((c) => c.id === req.params.id);
-    if (!contract) {
-      res.status(404).json({ error: 'العقد غير موجود.' });
+    const db = readVisaDatabase();
+    const idx = db.appointments.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'طلب الموعد غير موجود.' });
       return;
     }
 
-    const body = req.body as {
-      returnDate: string;
-      billedDaysOverride?: number;
-      damageFee?: number;
-      discount?: number;
-      depositStatus?: DepositStatus;
-      finalPayment?: number;
-      paymentMethod?: PaymentMethod;
-      items: Array<{ equipmentId: string; returnNowQty: number; conditionOnReturn?: string }>;
-    };
+    const current = db.appointments[idx];
+    const body = req.body as UpdateAppointmentPayload;
+    const nextCenterId = body.centerId && isValidCenter(body.centerId) ? body.centerId : current.centerId;
+    const nextBookingMode = body.bookingMode ?? current.bookingMode;
+    const nextDate = body.appointmentDate ?? current.appointmentDate;
+    const nextTime = body.appointmentTime ?? current.appointmentTime;
+    const nextStatus = body.status ?? current.status;
 
-    if (Array.isArray(body.items)) {
-      for (const ret of body.items) {
-        const line = contract.items.find((i) => i.equipmentId === ret.equipmentId);
-        if (!line) continue;
-        const maxRemaining = Math.max(0, line.quantity - line.returnedQty);
-        const returnNow = Math.min(maxRemaining, Math.max(0, Math.floor(Number(ret.returnNowQty) || 0)));
-        line.returnedQty += returnNow;
-        if (ret.conditionOnReturn?.trim()) {
-          line.conditionOnReturn = ret.conditionOnReturn.trim();
-        }
-      }
-    }
-
-    if (typeof body.damageFee === 'number' && body.damageFee >= 0) {
-      contract.damageFee = body.damageFee;
-    }
-    if (typeof body.discount === 'number' && body.discount >= 0) {
-      contract.discount = body.discount;
-    }
-    if (typeof body.billedDaysOverride === 'number' && body.billedDaysOverride > 0) {
-      contract.billedDaysOverride = Math.floor(body.billedDaysOverride);
-    }
-
-    const finalPay = Math.max(0, Number(body.finalPayment) || 0);
-    if (finalPay > 0) {
-      contract.payments.push({
-        id: generateId('pay'),
-        amount: finalPay,
-        method: validatePaymentMethod(body.paymentMethod),
-        date: body.returnDate || new Date().toISOString().slice(0, 10),
-        note: 'تسوية عند إرجاع المعدات',
-      });
-    }
-
-    const allReturned = contract.items.every((item) => item.returnedQty >= item.quantity);
-    const anyReturned = contract.items.some((item) => item.returnedQty > 0);
-
-    if (allReturned) {
-      contract.status = 'completed';
-      contract.actualReturnDate = body.returnDate || new Date().toISOString().slice(0, 10);
-      if (body.depositStatus === 'returned' || body.depositStatus === 'deducted' || body.depositStatus === 'held') {
-        contract.depositStatus = body.depositStatus;
-      } else {
-        contract.depositStatus = 'returned';
-      }
-    } else if (anyReturned) {
-      contract.status = 'partial';
-    }
-
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تسجيل إرجاع المعدات.' });
-  }
-});
-
-app.delete('/api/contracts/:id', (req, res) => {
-  try {
-    const db = readDatabase();
-    db.contracts = db.contracts.filter((c) => c.id !== req.params.id);
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر حذف العقد.' });
-  }
-});
-
-// Maintenance
-app.post('/api/maintenance', (req, res) => {
-  try {
-    const db = readDatabase();
-    const body = req.body as {
-      equipmentId: string;
-      quantity: number;
-      issue: string;
-      cost?: number;
-      startDate?: string;
-      technician?: string;
-    };
-    const equip = db.equipment.find((e) => e.id === body.equipmentId);
-    if (!equip) {
-      res.status(400).json({ error: 'المعدة غير موجودة.' });
-      return;
-    }
-    const qty = Math.max(1, Math.floor(Number(body.quantity) || 1));
-    const rented = computeRentedQty(db, equip.id);
-    const available = Math.max(0, equip.totalQty - rented - equip.maintenanceQty);
-    if (qty > available) {
-      res.status(400).json({
-        error: `المتاح حالياً للإدخال إلى الصيانة من "${equip.name}" هو ${available} وحدة فقط.`,
-      });
-      return;
-    }
-
-    equip.maintenanceQty += qty;
-    const record: MaintenanceRecord = {
-      id: generateId('mnt'),
-      equipmentId: equip.id,
-      equipmentName: equip.name,
-      quantity: qty,
-      issue: body.issue?.trim() || 'صيانة دورية وفحص تقني',
-      cost: Math.max(0, Number(body.cost) || 0),
-      startDate: body.startDate || new Date().toISOString().slice(0, 10),
-      status: 'open',
-      technician: body.technician?.trim() || undefined,
-    };
-    db.maintenance.unshift(record);
-    writeDatabase(db);
-    res.status(201).json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر تسجيل أمر الصيانة.' });
-  }
-});
-
-app.post('/api/maintenance/:id/resolve', (req, res) => {
-  try {
-    const db = readDatabase();
-    const rec = db.maintenance.find((m) => m.id === req.params.id);
-    if (!rec) {
-      res.status(404).json({ error: 'سجل الصيانة غير موجود.' });
-      return;
-    }
-    if (rec.status === 'resolved') {
-      res.json(db);
-      return;
-    }
-    const equip = db.equipment.find((e) => e.id === rec.equipmentId);
-    if (equip) {
-      equip.maintenanceQty = Math.max(0, equip.maintenanceQty - rec.quantity);
-    }
-    rec.status = 'resolved';
-    rec.completedDate = new Date().toISOString().slice(0, 10);
-    if (typeof req.body?.finalCost === 'number' && req.body.finalCost >= 0) {
-      rec.cost = req.body.finalCost;
-    }
-    writeDatabase(db);
-    res.json(db);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'تعذر إتمام الصيانة.' });
-  }
-});
-
-// Backup & Reset
-app.post('/api/backup/import', (req, res) => {
-  try {
-    const incoming = req.body as ShopDatabase;
     if (
-      !incoming ||
-      !incoming.settings ||
-      !Array.isArray(incoming.equipment) ||
-      !Array.isArray(incoming.customers) ||
-      !Array.isArray(incoming.contracts) ||
-      !Array.isArray(incoming.maintenance)
+      nextStatus !== 'cancelled' &&
+      nextBookingMode === 'scheduled' &&
+      (nextDate !== current.appointmentDate ||
+        nextTime !== current.appointmentTime ||
+        nextCenterId !== current.centerId ||
+        current.status === 'cancelled')
     ) {
-      res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح.' });
-      return;
+      const slots = computeCenterSlots(db, nextCenterId);
+      const day = slots.find((d) => d.date === nextDate);
+      const slot = day?.slots.find((s) => s.time === nextTime);
+      if (!slot || slot.available < current.applicantsCount) {
+        res.status(409).json({
+          error: 'التوقيت الجديد غير متاح لهذا العدد من المتقدمين.',
+        });
+        return;
+      }
     }
-    writeDatabase(incoming);
-    res.json(incoming);
+
+    db.appointments[idx] = {
+      ...current,
+      centerId: nextCenterId,
+      bookingMode: nextBookingMode,
+      appointmentDate: nextDate,
+      appointmentTime: nextBookingMode === 'waitlist' ? 'قائمة انتظار' : nextTime,
+      status: nextStatus,
+      primaryApplicant: {
+        ...current.primaryApplicant,
+        phone: body.phone?.trim() || current.primaryApplicant.phone,
+        email: body.email?.trim() || current.primaryApplicant.email,
+      },
+      travelInfo: {
+        ...current.travelInfo,
+        destinationCity: body.destinationCity || current.travelInfo.destinationCity,
+      },
+      notes: body.notes !== undefined ? body.notes.trim() || undefined : current.notes,
+      updatedAt: getTodayISO(),
+    };
+
+    writeVisaDatabase(db);
+    const slots = computeCenterSlots(db, nextCenterId);
+    res.json({ db, updated: db.appointments[idx], slots });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'تعذر استيراد النسخة الاحتياطية.' });
+    res.status(500).json({ error: 'تعذر تحديث طلب الموعد.' });
   }
 });
 
-app.post('/api/backup/reset', (req, res) => {
+// Delete appointment
+app.delete('/api/appointments/:id', (req, res) => {
   try {
-    const mode = req.body?.mode === 'seed' ? 'seed' : 'empty';
-    const current = readDatabase();
-    const nextDb =
-      mode === 'seed'
-        ? createSeedDatabase()
-        : createEmptyDatabase(current.settings);
-    writeDatabase(nextDb);
-    res.json(nextDb);
+    const db = readVisaDatabase();
+    const existing = db.appointments.find((a) => a.id === req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'طلب الموعد غير موجود.' });
+      return;
+    }
+    db.appointments = db.appointments.filter((a) => a.id !== req.params.id);
+    writeVisaDatabase(db);
+    const slots = computeCenterSlots(db, existing.centerId);
+    res.json({ db, slots });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'تعذر إعادة تهيئة البيانات.' });
+    res.status(500).json({ error: 'تعذر حذف طلب الموعد.' });
+  }
+});
+
+// Save document readiness checklist for a category
+app.put('/api/checklist/:categoryId', (req, res) => {
+  try {
+    const categoryId = req.params.categoryId;
+    if (!isValidCategory(categoryId)) {
+      res.status(400).json({ error: 'فئة التأشيرة غير صالحة.' });
+      return;
+    }
+    const db = readVisaDatabase();
+    const items = Array.isArray(req.body?.items)
+      ? req.body.items.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    db.savedChecklists = {
+      ...db.savedChecklists,
+      [categoryId]: items,
+    };
+    writeVisaDatabase(db);
+    res.json({ db });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'تعذر حفظ قائمة الوثائق.' });
   }
 });
 
